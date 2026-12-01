@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.xlsx
+cleaned_meta_ads_*.csv

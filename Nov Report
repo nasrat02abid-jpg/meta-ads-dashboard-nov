@@ -1,0 +1,110 @@
+import numpy as np
+import pandas as pd
+
+
+def clean_meta_ads(input_path: str, output_path: str) -> pd.DataFrame:
+    xls = pd.ExcelFile(input_path)
+    df = pd.read_excel(input_path, sheet_name=xls.sheet_names[0])
+
+    # Drop completely empty columns
+    empty_cols = [col for col in df.columns if df[col].isna().all()]
+    df = df.drop(columns=empty_cols)
+
+    # Rename columns to clean snake_case
+    df = df.rename(
+        columns={
+            "Reporting starts": "reporting_start",
+            "Reporting ends": "reporting_end",
+            "Campaign name": "campaign_name",
+            "Campaign delivery": "delivery_status",
+            "Attribution setting": "attribution_setting",
+            "Results": "results",
+            "Result indicator": "result_type_raw",
+            "Cost per results": "cost_per_result_pkr",
+            "Ad set budget": "ad_set_budget_raw",
+            "Ad set budget type": "budget_type",
+            "Amount spent (PKR)": "amount_spent_pkr",
+            "Impressions": "impressions",
+            "Reach": "reach",
+            "Ends": "ends",
+        }
+    )
+
+    # Clean dates, text, and numeric fields
+    df["reporting_start"] = pd.to_datetime(df["reporting_start"]).dt.date
+    df["reporting_end"] = pd.to_datetime(df["reporting_end"]).dt.date
+    df["campaign_name"] = (
+        df["campaign_name"].astype(str).str.strip().str.replace(r"\s+", " ", regex=True)
+    )
+    df["delivery_status"] = df["delivery_status"].astype(str).str.strip()
+    df["budget_type"] = df["budget_type"].astype(str).str.strip()
+
+    for col in ["results", "impressions", "reach"]:
+        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0).astype(int)
+
+    for col in ["cost_per_result_pkr", "amount_spent_pkr"]:
+        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0).round(2)
+
+    df["ad_set_budget_pkr"] = pd.to_numeric(df["ad_set_budget_raw"], errors="coerce")
+
+    # Map result indicator to readable metric type
+    indicator_map = {
+        "actions:onsite_conversion.messaging_conversation_started_7d": "Messaging Conversations",
+        "reach": "Reach",
+        "actions:link_click": "Link Clicks",
+    }
+    df["result_type"] = df["result_type_raw"].map(indicator_map).fillna(df["result_type_raw"])
+
+    # Classify campaign category
+    def get_category(name: str) -> str:
+        low = name.lower()
+        if "traffic" in low:
+            return "Traffic"
+        if "awareness" in low:
+            return "Awareness"
+        if "message" in low:
+            return "Messages"
+        if "engagement" in low:
+            return "Engagement"
+        return "Other"
+
+    df["campaign_category"] = df["campaign_name"].apply(get_category)
+
+    # Derived metrics
+    df["frequency"] = np.where(df["reach"] > 0, (df["impressions"] / df["reach"]).round(2), 0.0)
+    df["ctr_approx_pct"] = np.where(
+        (df["result_type"] == "Link Clicks") & (df["impressions"] > 0),
+        ((df["results"] / df["impressions"]) * 100).round(2),
+        np.nan,
+    )
+
+    final_cols = [
+        "reporting_start",
+        "reporting_end",
+        "campaign_name",
+        "campaign_category",
+        "delivery_status",
+        "result_type",
+        "results",
+        "cost_per_result_pkr",
+        "ad_set_budget_pkr",
+        "budget_type",
+        "amount_spent_pkr",
+        "impressions",
+        "reach",
+        "frequency",
+        "ctr_approx_pct",
+        "attribution_setting",
+        "ends",
+    ]
+    cleaned = df[final_cols].drop_duplicates().reset_index(drop=True)
+    cleaned.to_csv(output_path, index=False)
+    return cleaned
+
+
+if __name__ == "__main__":
+    cleaned_df = clean_meta_ads(
+        "N.-A-id-Campaigns-Nov-1-2026-Nov-30-2026.xlsx",
+        "cleaned_meta_ads_nov_2026.csv",
+    )
+    print(f"Cleaned {len(cleaned_df)} rows across {len(cleaned_df.columns)} columns.")
